@@ -34,7 +34,7 @@ class App:
         try:
             self._failures = FailureStore(cfg.pipeline.failures_dir, cfg.pipeline.failures_ttl_h)
             self.health = {c.id: Health() for c in cfg.cameras}
-            self._aggregators = {c.id: Aggregator(c, cfg.pipeline, self._failures) for c in cfg.cameras}
+            self._aggregators = {c.id: Aggregator(c, cfg.pipeline, self._failures, outbox.add) for c in cfg.cameras}
             self._runners = {
                 c.id: CameraRunner(c, cfg.pipeline, sources[c.id], detectors[c.id], self.dispatcher,
                                    self.health[c.id], on_frame=on_frame)

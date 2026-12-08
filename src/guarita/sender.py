@@ -44,6 +44,13 @@ class ApiClient:
 
     def post_reading(self, api_key: str, row: OutboxRow) -> tuple[int, str]:
         headers = {"x-api-key": api_key}
+        if row.failure:
+            data = {"external_id": row.external_id, "reason": row.failure, "direction": row.direction,
+                    "timestamp": _iso(row.ts)}
+            resp = self._session.post(
+                f"{self._base}/ingest/failed-crops", headers=headers, data=data,
+                files={"image": ("plate.jpg", row.image, "image/jpeg")}, timeout=self._timeout)
+            return resp.status_code, resp.text[:200]
         url = f"{self._base}/ingest/readings"
         if row.image:
             data = {
@@ -80,6 +87,10 @@ def deliver_next(outbox: Outbox, client: ApiClient, api_keys: dict[str, str], no
     if not key:
         outbox.mark_failed(row.id, "sem chave de API para a câmera")
         return Delivery("failed", "sem chave de API")
+
+    if row.failure and not row.image:  # recorte descartado pela fila cheia ou recusado: não sobrou o que enviar
+        outbox.mark_failed(row.id, "recorte sem imagem")
+        return Delivery("failed", "recorte sem imagem")
 
     try:
         status, text = client.post_reading(key, row)

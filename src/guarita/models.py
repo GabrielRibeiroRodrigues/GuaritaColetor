@@ -38,3 +38,4 @@ class Reading:
     direction: str
     image_jpeg: bytes
     processing_ms: int
+    failure: str = ""  # sem_leitura | timeout | erro: só o recorte, sem placa (vai para /ingest/failed-crops)

@@ -61,11 +61,23 @@ class FailureStore:
 class Aggregator:
     """Transforma o resultado do OCR de uma placa rastreada em uma leitura (ou descarta)."""
 
-    def __init__(self, camera: CameraConfig, cfg: PipelineConfig, failures: FailureStore | None):
+    def __init__(self, camera: CameraConfig, cfg: PipelineConfig, failures: FailureStore | None,
+                 on_failed_crop=None):
         self._camera = camera
         self._cfg = cfg
         self._failures = failures
+        self._on_failed_crop = on_failed_crop
         self._last_emitted: dict[str, float] = {}
+
+    def _report_failure(self, track: ClosedTrack, reason: str) -> None:
+        """Manda o melhor recorte ao painel, para o admin ver a placa que o OCR não leu."""
+        if self._on_failed_crop is None or not track.crops:
+            return
+        best = track.crops[0]
+        self._on_failed_crop(Reading(
+            camera_id=self._camera.id, external_id=external_id(track), plate="", confidence=0.0,
+            timestamp=best.ts, direction=self._camera.direction, image_jpeg=_jpeg(best.image),
+            processing_ms=0, failure=reason))
 
     def handle(self, outcome: Outcome) -> Reading | None:
         track = outcome.track
@@ -74,11 +86,13 @@ class Aggregator:
             log.warning("OCR falhou para %s (%s)", external_id(track), outcome.error)
             if self._failures is not None:
                 self._failures.save(track, reason)
+            self._report_failure(track, reason)
             return None
 
         plate, confidence = vote_plate(outcome.result.candidates)
         if plate is None:
             log.info("Sem leitura válida para %s", external_id(track))
+            self._report_failure(track, "sem_leitura")
             return None
 
         best = track.crops[0]

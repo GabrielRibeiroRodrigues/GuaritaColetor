@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS outbox (
   last_error TEXT,
   created_at REAL NOT NULL,
   delivered_at REAL,
+  failure TEXT NOT NULL DEFAULT '',
   UNIQUE (camera_id, external_id)
 );
 CREATE INDEX IF NOT EXISTS outbox_due_idx ON outbox(status, next_attempt_at, id);
@@ -50,6 +51,7 @@ class OutboxRow:
     image: bytes | None
     attempts: int
     unexpected_errors: int = 0
+    failure: str = ""
 
 
 class Outbox:
@@ -67,15 +69,17 @@ class Outbox:
         columns = {row[1] for row in self._db.execute("PRAGMA table_info(outbox)")}
         if "unexpected_errors" not in columns:
             self._db.execute("ALTER TABLE outbox ADD COLUMN unexpected_errors INTEGER NOT NULL DEFAULT 0")
+        if "failure" not in columns:
+            self._db.execute("ALTER TABLE outbox ADD COLUMN failure TEXT NOT NULL DEFAULT ''")
 
     def add(self, reading: Reading, now: float | None = None) -> bool:
         now = time.time() if now is None else now
         with self._lock:
             cur = self._db.execute(
                 "INSERT OR IGNORE INTO outbox(external_id, camera_id, plate, direction, ts, confidence,"
-                " processing_ms, image, created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                " processing_ms, image, created_at, failure) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (reading.external_id, reading.camera_id, reading.plate, reading.direction, reading.timestamp,
-                 reading.confidence, reading.processing_ms, reading.image_jpeg, now))
+                 reading.confidence, reading.processing_ms, reading.image_jpeg, now, reading.failure))
             inserted = cur.rowcount == 1
             if inserted:
                 self._trim_images()
@@ -96,7 +100,7 @@ class Outbox:
         with self._lock:
             row = self._db.execute(
                 "SELECT id, external_id, camera_id, plate, direction, ts, confidence, processing_ms, image, attempts,"
-                " unexpected_errors"
+                " unexpected_errors, failure"
                 " FROM outbox WHERE status='pending' AND next_attempt_at <= ? ORDER BY id LIMIT 1",
                 (now,)).fetchone()
         return OutboxRow(*row) if row else None
