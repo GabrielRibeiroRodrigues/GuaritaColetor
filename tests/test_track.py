@@ -108,3 +108,26 @@ def test_update_and_flush_are_serialised_by_a_lock():
         assert t.is_alive()             # flush espera o lock
     t.join(2)
     assert len(result[0]) == 1
+
+
+def test_keeps_a_reduced_scene_and_the_crop_position_when_enabled():
+    tm = manager(scene_max_width=100)
+    tm.update(frame_with(), [det()], 0.0)
+    crop = tm.flush(1.0)[0].crops[0]
+    assert crop.scene.shape == (50, 100, 3)  # 200x100 reduzido para 100 de largura
+    assert crop.box == (0.05, 0.1, 0.3, 0.4)  # (10,10,60,40) em frações de 200x100
+
+
+def test_scene_is_off_by_default():
+    tm = manager()
+    tm.update(frame_with(), [det()], 0.0)
+    crop = tm.flush(1.0)[0].crops[0]
+    assert crop.scene is None and crop.box is None
+
+
+def test_scene_is_only_kept_for_crops_that_enter_the_top_list():
+    tm = manager(max_crops=1, scene_max_width=100)
+    tm.update(frame_with(sharp=True), [det()], 0.0)
+    kept = tm._tracks[1].crops[0]
+    tm.update(frame_with(), [det()], 0.5)  # recorte pior: descartado sem tocar na cena guardada
+    assert tm._tracks[1].crops[0] is kept

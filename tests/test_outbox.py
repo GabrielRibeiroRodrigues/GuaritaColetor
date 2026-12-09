@@ -123,3 +123,12 @@ def test_mark_unexpected_and_mark_retry_count_separately(box):
     now += 1e6
     row = box.next_due(now=now + 1)
     assert (row.attempts, row.unexpected_errors) == (1, 1)
+
+
+def test_scene_round_trip_and_cleared_on_delivery(box):
+    from dataclasses import replace
+    box.add(replace(make_reading(1), scene_jpeg=b"cena", plate_box="0,0,1,1"))
+    row = box.next_due(now=time.time() + 1)
+    assert (row.scene, row.plate_box) == (b"cena", "0,0,1,1")
+    box.mark_delivered(row.id)
+    assert box._db.execute("SELECT scene FROM outbox").fetchone()[0] is None

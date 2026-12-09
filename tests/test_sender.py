@@ -194,3 +194,22 @@ def test_sender_thread_survives_unexpected_errors(box):
     thread.join(timeout=5)
     assert box.counts()["delivered"] == 1
     assert len(calls) >= 2
+
+
+def test_sends_the_scene_with_the_crop(box, api):
+    box.add(replace(make_reading(1), scene_jpeg=b"scene", plate_box="0.1,0.2,0.3,0.4"))
+    box.add(replace(make_reading(2, plate=""), failure="timeout", scene_jpeg=b"scene2", plate_box="0,0,1,1"))
+    assert deliver(box, ApiClient(api.base_url)).outcome == "delivered"
+    assert deliver(box, ApiClient(api.base_url)).outcome == "delivered"
+    for req, scene in zip(api.requests, (b"scene", b"scene2")):
+        assert b'name="frame"' in req["body"] and scene in req["body"]
+        assert b'name="plate_box"' in req["body"]
+    assert api.requests[1]["path"] == "/api/ingest/failed-crops"
+
+
+def test_413_drops_the_scene_too(box, api):
+    box.add(replace(make_reading(1), scene_jpeg=b"scene", plate_box="0,0,1,1"))
+    api.responses = [413]
+    assert deliver(box, ApiClient(api.base_url)).outcome == "retry"
+    assert deliver(box, ApiClient(api.base_url)).outcome == "delivered"
+    assert b"scene" not in api.requests[1]["body"]

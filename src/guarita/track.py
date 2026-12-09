@@ -23,12 +23,21 @@ class _State:
     crops: list[Crop] = field(default_factory=list)
 
 
+def shrink(frame: np.ndarray, max_width: int) -> np.ndarray:
+    height, width = frame.shape[:2]
+    if width <= max_width:
+        return frame.copy()
+    return cv2.resize(frame, (max_width, round(height * max_width / width)), interpolation=cv2.INTER_AREA)
+
+
 class TrackManager:
-    def __init__(self, camera_id: str, close_after_s: float, max_age_s: float, max_crops: int):
+    def __init__(self, camera_id: str, close_after_s: float, max_age_s: float, max_crops: int,
+                 scene_max_width: int = 0):
         self._camera_id = camera_id
         self._close_after = close_after_s
         self._max_age = max_age_s
         self._max_crops = max_crops
+        self._scene_max_width = scene_max_width  # 0 = não guarda a cena
         self._tracks: dict[int, _State] = {}
         self._lock = threading.RLock()  # update (thread da câmera) e flush (parada) nunca correm juntos
 
@@ -38,6 +47,7 @@ class TrackManager:
 
     def _update(self, frame: np.ndarray, detections: list[Detection], now: float) -> list[ClosedTrack]:
         height, width = frame.shape[:2]
+        scene = None  # reduzido uma vez por quadro, só se algum recorte dele for aproveitado
         for det in detections:
             x1, y1, x2, y2 = det.box
             x1, y1 = max(0, x1), max(0, y1)
@@ -52,12 +62,23 @@ class TrackManager:
                 state = _State(started_at=now, last_seen=now)
                 self._tracks[det.track_id] = state
             state.last_seen = now
-            self._offer(state, Crop(crop.copy(), now, crop_score(crop, det.conf)))
+            score = crop_score(crop, det.conf)
+            if not self._accepts(state, score):
+                continue
+            box = None
+            if self._scene_max_width:
+                if scene is None:
+                    scene = shrink(frame, self._scene_max_width)
+                box = (x1 / width, y1 / height, x2 / width, y2 / height)
+            self._offer(state, Crop(crop.copy(), now, score, scene, box))
         return self._collect(now, force=False)
 
     def flush(self, now: float) -> list[ClosedTrack]:
         with self._lock:
             return self._collect(now, force=True)
+
+    def _accepts(self, state: _State, score: float) -> bool:
+        return len(state.crops) < self._max_crops or score > min(c.score for c in state.crops)
 
     def _offer(self, state: _State, crop: Crop) -> None:
         if len(state.crops) < self._max_crops:

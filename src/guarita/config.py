@@ -41,6 +41,7 @@ class PipelineConfig:
     ocr_timeout_s: float = 10.0
     failures_dir: str = "data/failures"
     failures_ttl_h: float = 24.0
+    scene_max_width: int = 1280  # foto completa da cena enviada com o recorte; 0 desliga
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,8 @@ def _validate_pipeline(p: PipelineConfig) -> None:
         raise ConfigError("[pipeline] rotation_angles não pode ser vazio")
     if p.ocr_workers < 1:
         raise ConfigError("[pipeline] ocr_workers deve ser pelo menos 1")
+    if p.scene_max_width < 0:
+        raise ConfigError("[pipeline] scene_max_width deve ser 0 (desligado) ou a largura máxima em pixels")
 
 
 def _camera(raw: dict, env: Mapping[str, str], require_secrets: bool) -> CameraConfig:

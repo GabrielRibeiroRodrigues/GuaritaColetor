@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS outbox (
   created_at REAL NOT NULL,
   delivered_at REAL,
   failure TEXT NOT NULL DEFAULT '',
+  scene BLOB,
+  plate_box TEXT NOT NULL DEFAULT '',
   UNIQUE (camera_id, external_id)
 );
 CREATE INDEX IF NOT EXISTS outbox_due_idx ON outbox(status, next_attempt_at, id);
@@ -52,6 +54,8 @@ class OutboxRow:
     attempts: int
     unexpected_errors: int = 0
     failure: str = ""
+    scene: bytes | None = None
+    plate_box: str = ""
 
 
 class Outbox:
@@ -71,15 +75,19 @@ class Outbox:
             self._db.execute("ALTER TABLE outbox ADD COLUMN unexpected_errors INTEGER NOT NULL DEFAULT 0")
         if "failure" not in columns:
             self._db.execute("ALTER TABLE outbox ADD COLUMN failure TEXT NOT NULL DEFAULT ''")
+        if "scene" not in columns:
+            self._db.execute("ALTER TABLE outbox ADD COLUMN scene BLOB")
+            self._db.execute("ALTER TABLE outbox ADD COLUMN plate_box TEXT NOT NULL DEFAULT ''")
 
     def add(self, reading: Reading, now: float | None = None) -> bool:
         now = time.time() if now is None else now
         with self._lock:
             cur = self._db.execute(
                 "INSERT OR IGNORE INTO outbox(external_id, camera_id, plate, direction, ts, confidence,"
-                " processing_ms, image, created_at, failure) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                " processing_ms, image, created_at, failure, scene, plate_box) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                 (reading.external_id, reading.camera_id, reading.plate, reading.direction, reading.timestamp,
-                 reading.confidence, reading.processing_ms, reading.image_jpeg, now, reading.failure))
+                 reading.confidence, reading.processing_ms, reading.image_jpeg, now, reading.failure,
+                 reading.scene_jpeg or None, reading.plate_box))
             inserted = cur.rowcount == 1
             if inserted:
                 self._trim_images()
@@ -91,7 +99,7 @@ class Outbox:
         excess = with_images - self.max_pending
         if excess > 0:
             self._db.execute(
-                "UPDATE outbox SET image = NULL WHERE id IN ("
+                "UPDATE outbox SET image = NULL, scene = NULL WHERE id IN ("
                 "SELECT id FROM outbox WHERE status='pending' AND image IS NOT NULL ORDER BY id LIMIT ?)",
                 (excess,))
 
@@ -100,7 +108,7 @@ class Outbox:
         with self._lock:
             row = self._db.execute(
                 "SELECT id, external_id, camera_id, plate, direction, ts, confidence, processing_ms, image, attempts,"
-                " unexpected_errors, failure"
+                " unexpected_errors, failure, scene, plate_box"
                 " FROM outbox WHERE status='pending' AND next_attempt_at <= ? ORDER BY id LIMIT 1",
                 (now,)).fetchone()
         return OutboxRow(*row) if row else None
@@ -109,7 +117,7 @@ class Outbox:
         now = time.time() if now is None else now
         with self._lock:
             self._db.execute(
-                "UPDATE outbox SET status='delivered', image=NULL, delivered_at=? WHERE id=?", (now, row_id))
+                "UPDATE outbox SET status='delivered', image=NULL, scene=NULL, delivered_at=? WHERE id=?", (now, row_id))
 
     def mark_retry(self, row_id: int, error: str, now: float | None = None) -> float:
         now = time.time() if now is None else now
@@ -147,7 +155,7 @@ class Outbox:
 
     def drop_image(self, row_id: int) -> None:
         with self._lock:
-            self._db.execute("UPDATE outbox SET image=NULL WHERE id=?", (row_id,))
+            self._db.execute("UPDATE outbox SET image=NULL, scene=NULL WHERE id=?", (row_id,))
 
     def counts(self) -> dict[str, int]:
         with self._lock:

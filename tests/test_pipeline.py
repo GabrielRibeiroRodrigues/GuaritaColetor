@@ -163,3 +163,18 @@ def test_drain_results_keeps_the_rest_of_the_batch_when_one_outcome_fails():
     accepted = drain_results(Fixed(), {"cam-01": Boom(CAMERA, PipelineConfig(), None)}, sink)
     assert Boom.calls == 3
     assert [r.plate for r in accepted] == ["ABC1234", "XYZ9876"]
+
+
+def test_aggregator_sends_the_scene_linked_to_the_crop():
+    t = track()
+    t.crops[0].scene = np.full((60, 80, 3), 90, np.uint8)
+    t.crops[0].box = (0.1, 0.2, 0.5, 0.6)
+    agg = Aggregator(CAMERA, PipelineConfig(), None)
+    reading = agg.handle(Outcome(t, OcrResult([("ABC1234", 0.9)], 40), None, 350))
+    assert reading.scene_jpeg[:2] == b"\xff\xd8"
+    assert reading.plate_box == "0.1000,0.2000,0.5000,0.6000"
+
+    failed = []
+    agg = Aggregator(CAMERA, PipelineConfig(), None, on_failed_crop=failed.append)
+    agg.handle(Outcome(t, OcrResult([], 40), None, 350))
+    assert failed[0].failure == "sem_leitura" and failed[0].plate_box.startswith("0.1000")

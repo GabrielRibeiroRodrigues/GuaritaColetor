@@ -23,6 +23,7 @@ ocr_workers = 2
 ocr_timeout_s = 10
 failures_dir = "data/failures"
 failures_ttl_h = 24
+scene_max_width = 1280  # foto completa da cena junto com o recorte (0 desliga)
 
 [outbox]
 path = "data/outbox.sqlite"

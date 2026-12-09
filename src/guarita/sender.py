@@ -42,14 +42,24 @@ class ApiClient:
         self._timeout = timeout_s
         self._session = session or requests.Session()
 
+    @staticmethod
+    def _files(row: OutboxRow) -> tuple[dict, dict]:
+        """Recorte da placa e, se houver, a foto da cena ligada a ele (campos extras do formulário)."""
+        files = {"image": ("plate.jpg", row.image, "image/jpeg")}
+        if not row.scene:
+            return files, {}
+        files["frame"] = ("scene.jpg", row.scene, "image/jpeg")
+        return files, ({"plate_box": row.plate_box} if row.plate_box else {})
+
     def post_reading(self, api_key: str, row: OutboxRow) -> tuple[int, str]:
         headers = {"x-api-key": api_key}
         if row.failure:
+            files, extra = self._files(row)
             data = {"external_id": row.external_id, "reason": row.failure, "direction": row.direction,
-                    "timestamp": _iso(row.ts)}
+                    "timestamp": _iso(row.ts), **extra}
             resp = self._session.post(
                 f"{self._base}/ingest/failed-crops", headers=headers, data=data,
-                files={"image": ("plate.jpg", row.image, "image/jpeg")}, timeout=self._timeout)
+                files=files, timeout=self._timeout)
             return resp.status_code, resp.text[:200]
         url = f"{self._base}/ingest/readings"
         if row.image:
@@ -58,7 +68,8 @@ class ApiClient:
                 "timestamp": _iso(row.ts), "confidence": f"{row.confidence * 100:.1f}",
                 "processing_ms": str(row.processing_ms),
             }
-            files = {"image": ("plate.jpg", row.image, "image/jpeg")}
+            files, extra = self._files(row)
+            data.update(extra)
             resp = self._session.post(url, headers=headers, data=data, files=files, timeout=self._timeout)
         else:
             payload = {

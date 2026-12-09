@@ -17,9 +17,16 @@ from .track import TrackManager
 log = logging.getLogger(__name__)
 
 
-def _jpeg(image) -> bytes:
-    ok, buf = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 90])
+def _jpeg(image, quality: int = 90) -> bytes:
+    ok, buf = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, quality])
     return buf.tobytes() if ok else b""
+
+
+def _scene(crop) -> dict:
+    """Foto da cena (JPEG mais leve que o recorte) e posição do recorte nela, se houver."""
+    if crop.scene is None or crop.box is None:
+        return {}
+    return {"scene_jpeg": _jpeg(crop.scene, 75), "plate_box": ",".join(f"{v:.4f}" for v in crop.box)}
 
 
 def external_id(track: ClosedTrack) -> str:
@@ -77,7 +84,7 @@ class Aggregator:
         self._on_failed_crop(Reading(
             camera_id=self._camera.id, external_id=external_id(track), plate="", confidence=0.0,
             timestamp=best.ts, direction=self._camera.direction, image_jpeg=_jpeg(best.image),
-            processing_ms=0, failure=reason))
+            processing_ms=0, failure=reason, **_scene(best)))
 
     def handle(self, outcome: Outcome) -> Reading | None:
         track = outcome.track
@@ -108,7 +115,7 @@ class Aggregator:
         return Reading(
             camera_id=self._camera.id, external_id=external_id(track), plate=plate, confidence=confidence,
             timestamp=best.ts, direction=self._camera.direction, image_jpeg=_jpeg(best.image),
-            processing_ms=outcome.latency_ms)
+            processing_ms=outcome.latency_ms, **_scene(best))
 
 
 class CameraRunner:
@@ -123,7 +130,8 @@ class CameraRunner:
         self._dispatcher = dispatcher
         self._health = health
         self._on_frame = on_frame
-        self._tracks = TrackManager(camera.id, cfg.close_after_s, cfg.max_age_s, cfg.max_crops)
+        self._tracks = TrackManager(camera.id, cfg.close_after_s, cfg.max_age_s, cfg.max_crops,
+                                    cfg.scene_max_width)
         self._last_ts = 0.0
 
     def step(self) -> str:
