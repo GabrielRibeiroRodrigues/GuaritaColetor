@@ -93,6 +93,7 @@ por padrão (custo zero) e ligada só quando você precisa:
 
 ```powershell
 $env:GUARITA_PREVIEW = "1"          # GUARITA_PREVIEW_PORT muda a porta (padrão 8888)
+$env:GUARITA_PREVIEW_HOST = "127.0.0.1"   # opcional: só neste PC (padrão 0.0.0.0 = toda a rede)
 .venv-run\Scripts\python -m guarita --config config.toml
 ```
 

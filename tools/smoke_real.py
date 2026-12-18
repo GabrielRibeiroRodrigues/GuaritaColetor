@@ -102,7 +102,7 @@ def cmd_pool(args) -> int:
     from guarita.ocr.engine import make_paddle_engine
     from guarita.ocr.worker import OcrJob, init_worker
 
-    mp_context = multiprocessing.get_context("spawn")  # ver comentário em __main__.py
+    mp_context = multiprocessing.get_context("spawn")  # ver comentário em collector.py
 
     def executor_factory():
         return ProcessPoolExecutor(max_workers=1, initializer=init_worker, initargs=(make_paddle_engine,),
@@ -202,7 +202,7 @@ def cmd_e2e(args) -> int:
     camera = CameraConfig("cam-01", "entrada", "", "")
     cfg = PipelineConfig(close_after_s=1.5, max_crops=3)
 
-    mp_context = multiprocessing.get_context("spawn")  # ver comentário em __main__.py
+    mp_context = multiprocessing.get_context("spawn")  # ver comentário em collector.py
 
     def executor_factory():
         return ProcessPoolExecutor(max_workers=1, initializer=init_worker, initargs=(make_paddle_engine,),

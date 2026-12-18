@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import tomllib
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Mapping
 
@@ -42,6 +42,8 @@ class PipelineConfig:
     failures_dir: str = "data/failures"
     failures_ttl_h: float = 24.0
     scene_max_width: int = 1280  # foto completa da cena enviada com o recorte; 0 desliga
+    crop_margin: float = 0.15    # margem em volta da caixa do YOLO no recorte da placa (fração; 0 = justo)
+    ocr_min_height: int = 96     # amplia recortes mais baixos que isso (px) antes do OCR; 0 desliga
 
 
 @dataclass(frozen=True)
@@ -49,6 +51,17 @@ class OutboxConfig:
     path: str = "data/outbox.sqlite"
     max_pending: int = 50000
     delivered_ttl_h: float = 24.0
+
+
+@dataclass(frozen=True)
+class MemoryConfig:
+    # Ao passar do limite o processo do coletor sai (código 4) e o vigia (guarita.vigia) sobe outro
+    # limpo na hora — o sistema continua rodando. Leituras em andamento se perdem; a fila de envio
+    # (SQLite) é preservada.
+    enabled: bool = True
+    max_process_percent: float = 60.0   # coletor + pool de OCR, em % da RAM total (0 desliga)
+    max_system_percent: float = 95.0    # RAM do sistema inteiro (0 desliga)
+    check_interval_s: float = 15.0
 
 
 @dataclass(frozen=True)
@@ -68,9 +81,10 @@ class Config:
     cameras: tuple[CameraConfig, ...]
     heartbeat_interval_s: float = 60.0
     stale_after_s: float = 30.0
+    memory: MemoryConfig = field(default_factory=MemoryConfig)
 
 
-_TOP_LEVEL = {"api", "detector", "pipeline", "outbox", "cameras", "heartbeat_interval_s", "stale_after_s"}
+_TOP_LEVEL = {"api", "detector", "pipeline", "outbox", "cameras", "heartbeat_interval_s", "stale_after_s", "memory"}
 _CAMERA_KEYS = {"id", "direction", "rtsp_env", "api_key_env"}
 
 
@@ -95,6 +109,10 @@ def _validate_pipeline(p: PipelineConfig) -> None:
         raise ConfigError("[pipeline] ocr_workers deve ser pelo menos 1")
     if p.scene_max_width < 0:
         raise ConfigError("[pipeline] scene_max_width deve ser 0 (desligado) ou a largura máxima em pixels")
+    if not 0 <= p.crop_margin <= 1:
+        raise ConfigError("[pipeline] crop_margin deve estar entre 0 e 1 (fração da caixa)")
+    if p.ocr_min_height < 0:
+        raise ConfigError("[pipeline] ocr_min_height deve ser 0 (desligado) ou a altura mínima em pixels")
 
 
 def _camera(raw: dict, env: Mapping[str, str], require_secrets: bool) -> CameraConfig:
@@ -143,8 +161,16 @@ def load_config(path, env: Mapping[str, str] | None = None, require_secrets: boo
     if len(set(ids)) != len(ids):
         raise ConfigError("ids de câmera duplicados")
 
+    memory = _section(MemoryConfig, dict(raw.get("memory", {})), "memory")
+    for name in ("max_process_percent", "max_system_percent"):
+        if not 0 <= getattr(memory, name) <= 100:
+            raise ConfigError(f"[memory] {name} deve estar entre 0 e 100")
+    if memory.check_interval_s <= 0:
+        raise ConfigError("[memory] check_interval_s deve ser maior que 0")
+
     extra = {k: raw[k] for k in ("heartbeat_interval_s", "stale_after_s") if k in raw}
     return Config(
+        memory=memory,
         api=_section(ApiConfig, dict(raw["api"]), "api"),
         detector=_section(DetectorConfig, dict(raw.get("detector", {})), "detector"),
         pipeline=pipeline,

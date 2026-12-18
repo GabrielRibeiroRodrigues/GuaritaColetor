@@ -41,7 +41,7 @@ def test_aggregator_builds_a_reading_from_the_vote():
 def test_aggregator_returns_none_without_a_valid_plate():
     agg = Aggregator(CAMERA, PipelineConfig(), None)
     assert agg.handle(outcome([])) is None
-    assert agg.handle(outcome([("ABCD123", 0.9)])) is None
+    assert agg.handle(outcome([("ABCX123", 0.9)])) is None   # X não vira número
 
 
 def test_aggregator_saves_failures_for_timeouts_and_errors(tmp_path):

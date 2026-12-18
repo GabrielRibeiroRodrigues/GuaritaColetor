@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from .plates import license_complies_format
+from .plates import corrigir_placa, license_complies_format
 
 
 def vote_plate(candidates):
@@ -26,7 +26,9 @@ def vote_plate(candidates):
         agreement.append(weights[winner] / total if total > 0 else 0.0)
 
     plate = "".join(chars)
-    if license_complies_format(plate) is None:
+    pattern = license_complies_format(plate)
+    if pattern is None:
         return None, None
+    plate = corrigir_placa(plate, pattern)  # a votação mistura caracteres: corrige de novo o resultado
     mean_conf = sum(c for _, c in valid) / len(valid)
     return plate, mean_conf * (sum(agreement) / 7)

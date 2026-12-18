@@ -1,13 +1,24 @@
-"""Regras de placa portadas literalmente de GuaritaLeitor09-07/util.py."""
+"""Regras de placa (origem: GuaritaLeitor09-07/util.py), com correções:
+
+- limpeza mantém só A-Z/0-9 (o ponto da placa antiga "PWS·4919", espaços etc. descartavam a leitura);
+- procura a placa dentro do texto (o OCR às vezes junta placa e cidade: "PWS4919 MG-GUAXUPE");
+- letra lida em posição de número agora é convertida (antes "QWY2A7G"/"ABC12S4" iam assim ao painel);
+- placa antiga x Mercosul é decidida pelo que o OCR leu na 5ª posição (letra -> Mercosul), para a
+  conversão não estragar Mercosul legítima ("ABC1A23" virando "ABC1423");
+- confusões comuns a mais: Z<->2, T<->7, D/Q->0.
+"""
 from __future__ import annotations
 
 import logging
+import re
 import string
 
 log = logging.getLogger(__name__)
 
-CHAR_TO_INT = {'O': '0', 'I': '1', 'J': '3', 'A': '4', 'G': '6', 'S': '5', 'B': '8'}
-INT_TO_CHAR = {'0': 'O', '1': 'I', '3': 'J', '4': 'A', '6': 'G', '5': 'S', '8': 'B'}
+CHAR_TO_INT = {'O': '0', 'I': '1', 'J': '3', 'A': '4', 'G': '6', 'S': '5', 'B': '8',
+               'Z': '2', 'T': '7', 'D': '0', 'Q': '0'}
+INT_TO_CHAR = {'0': 'O', '1': 'I', '3': 'J', '4': 'A', '6': 'G', '5': 'S', '8': 'B',
+               '2': 'Z', '7': 'T'}
 
 PALAVRAS_IGNORAR = frozenset({
     'BRASIL', 'MERCOSUL', 'BRAZIL',
@@ -36,23 +47,48 @@ def is_digit_candidate(char_val: str) -> bool:
     return char_val.isdigit() or char_val.upper() in CHAR_TO_INT
 
 
+def _fits(text: str, pattern: str) -> bool:
+    return all(is_letter_candidate(c) if t == 'L' else is_digit_candidate(c) for c, t in zip(text, pattern))
+
+
 def license_complies_format(text):
     if not text or len(text) != 7:
         return None
-
-    # Padrão 1: LLLNNNN (clássico brasileiro)
-    if (is_letter_candidate(text[0]) and is_letter_candidate(text[1]) and is_letter_candidate(text[2])
-            and is_digit_candidate(text[3]) and is_digit_candidate(text[4])
-            and is_digit_candidate(text[5]) and is_digit_candidate(text[6])):
-        return "LLLNNNN"
-
-    # Padrão 2: LLLNLNN (Mercosul)
-    if (is_letter_candidate(text[0]) and is_letter_candidate(text[1]) and is_letter_candidate(text[2])
-            and is_digit_candidate(text[3]) and is_letter_candidate(text[4])
-            and is_digit_candidate(text[5]) and is_digit_candidate(text[6])):
-        return "LLLNLNN"
-
+    # A 5ª posição é a única que difere: letra na Mercosul (ABC1D23), número na antiga (ABC1234). Vale o
+    # que o OCR leu ali; só se não couber nesse padrão tenta o outro.
+    order = ("LLLNLNN", "LLLNNNN") if text[4].isalpha() else ("LLLNNNN", "LLLNLNN")
+    for pattern in order:
+        if _fits(text, pattern):
+            return pattern
     return None
+
+
+def _naturalness(text: str, pattern: str) -> int:
+    """Quantos caracteres já são do tipo certo, sem conversão (desempate entre trechos candidatos)."""
+    return sum(is_naturally_correct_for_position(c, t) for c, t in zip(text, pattern))
+
+
+def _best_window(text: str):
+    """(placa corrigida, posição inicial) do melhor trecho de 7 caracteres, ou None."""
+    best, best_score = None, -1
+    for i in range(len(text) - 6):
+        window = text[i:i + 7]
+        pattern = license_complies_format(window)
+        if pattern:
+            score = _naturalness(window, pattern)
+            if score > best_score:
+                best, best_score = (corrigir_placa(window, pattern), i), score
+    return best
+
+
+def find_plate(text: str) -> str | None:
+    """Procura, dentro de um texto já limpo, o trecho de 7 caracteres que forma uma placa válida.
+
+    O OCR às vezes devolve a placa junto com outros textos ("PWS4919MGGUAXUPE", "BRASILABC1D23"):
+    entre os trechos válidos fica o que precisa de menos conversões.
+    """
+    found = _best_window(text)
+    return found[0] if found else None
 
 
 def is_naturally_correct_for_position(char_val: str, target_type: str) -> bool:
@@ -81,10 +117,9 @@ def format_char(char_val: str, target_type: str) -> str:
         return char_upper
 
     if target_type == 'N':
+        # Posição de número (a letra da Mercosul é a posição 'L' do padrão LLLNLNN, tratada acima).
+        # Antes a letra era "mantida" aqui e placas como QWY2A7G/ABC12S4 iam assim para o painel.
         if char_upper in CHAR_TO_INT:
-            if char_upper.isalpha() and char_upper in string.ascii_uppercase:
-                log.debug("Letra '%s' mantida (válida para posição de número em Mercosul)", char_upper)
-                return char_upper
             converted = CHAR_TO_INT[char_upper]
             log.debug("Convertendo '%s' para número '%s' (ambíguo)", char_upper, converted)
             return converted
@@ -112,8 +147,8 @@ def corrigir_placa(text: str, pattern_code) -> str:
 
 
 def limpar_texto_placa(texto: str) -> str:
-    caracteres_remover = "-.!@#$%^&*()[]{};:,<>?/\\|`~'\""
-    return ''.join(c for c in texto if c not in caracteres_remover).strip().upper()
+    """Só letras A-Z e dígitos: tira hífen, o ponto do meio da placa antiga (·), espaços, acentos etc."""
+    return re.sub(r"[^A-Z0-9]", "", (texto or "").upper())
 
 
 def read_plate_from_detections(detections):
@@ -130,24 +165,24 @@ def read_plate_from_detections(detections):
         except TypeError:
             ordered = detections
 
-        texts, scores = [], []
+        texts, scores, owner = [], [], []   # owner[k] = de qual caixa veio o k-ésimo caractere
         for item in ordered:
             processed = limpar_texto_placa(item[1][0])
             if processed and processed not in PALAVRAS_IGNORAR:
+                owner.extend([len(texts)] * len(processed))
                 texts.append(processed)
                 scores.append(item[1][1])
 
         if texts:
-            combined = "".join(texts)
-            pattern = license_complies_format(combined)
-            if pattern:
-                avg = sum(scores) / len(scores) if scores else 0.0
-                return corrigir_placa(combined, pattern), avg
+            found = _best_window("".join(texts))
+            if found:
+                plate, start = found
+                used = sorted(set(owner[start:start + 7]))       # só as caixas que formam a placa
+                return plate, sum(scores[i] for i in used) / len(used)
 
     for item in detections:
-        processed = limpar_texto_placa(item[1][0])
-        pattern = license_complies_format(processed)
-        if pattern:
-            return corrigir_placa(processed, pattern), item[1][1]
+        plate = find_plate(limpar_texto_placa(item[1][0]))
+        if plate:
+            return plate, item[1][1]
 
     return None, None

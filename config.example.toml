@@ -24,11 +24,21 @@ ocr_timeout_s = 10
 failures_dir = "data/failures"
 failures_ttl_h = 24
 scene_max_width = 1280  # foto completa da cena junto com o recorte (0 desliga)
+crop_margin = 0.15      # margem em volta da placa no recorte (64% -> 81% de acerto do OCR no teste)
+ocr_min_height = 96     # amplia recortes baixos antes do OCR (81% -> 92% junto com a margem); 0 desliga
 
 [outbox]
 path = "data/outbox.sqlite"
 max_pending = 50000
 delivered_ttl_h = 24
+
+# Guarda de memória: ao passar do limite o coletor é reiniciado na hora pelo próprio programa (vigia),
+# com a memória limpa, e continua rodando. Leituras em andamento se perdem; a fila de envio é preservada.
+[memory]
+enabled = true
+max_process_percent = 60    # coletor + pool de OCR, em % da RAM total (0 desliga)
+max_system_percent = 95     # RAM do sistema inteiro; só conta se o coletor usar >= 20% da RAM (0 desliga)
+check_interval_s = 15
 
 # URL RTSP e chave da API vêm de variáveis de ambiente (nunca escreva o segredo aqui).
 [[cameras]]

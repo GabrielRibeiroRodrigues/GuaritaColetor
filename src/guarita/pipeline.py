@@ -108,6 +108,8 @@ class Aggregator:
             log.info("Placa %s repetida dentro da janela; fundida", plate)
             return None
         self._last_emitted[plate] = best.ts
+        log.info("Leitura: placa %s (confiança %.0f%%, câmera %s, %s)",
+                 plate, confidence * 100, self._camera.id, external_id(track))
         if len(self._last_emitted) > 1000:
             cutoff = best.ts - 10 * self._cfg.fuse_window_s
             self._last_emitted = {p: t for p, t in self._last_emitted.items() if t >= cutoff}
@@ -131,7 +133,7 @@ class CameraRunner:
         self._health = health
         self._on_frame = on_frame
         self._tracks = TrackManager(camera.id, cfg.close_after_s, cfg.max_age_s, cfg.max_crops,
-                                    cfg.scene_max_width)
+                                    cfg.scene_max_width, cfg.crop_margin)
         self._last_ts = 0.0
 
     def step(self) -> str:
@@ -158,7 +160,8 @@ class CameraRunner:
     def _submit(self, track: ClosedTrack) -> None:
         if self._health:
             self._health.count("tracks")
-        job = OcrJob([c.image for c in track.crops], self._cfg.rotation_angles, self._cfg.min_ocr_conf)
+        job = OcrJob([c.image for c in track.crops], self._cfg.rotation_angles, self._cfg.min_ocr_conf,
+                     self._cfg.ocr_min_height)
         self._dispatcher.submit(track, job)
 
 

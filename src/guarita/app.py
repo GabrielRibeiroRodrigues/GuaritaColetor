@@ -9,7 +9,7 @@ from .dispatch import OcrDispatcher
 from .outbox import Outbox
 from .pipeline import Aggregator, CameraRunner, FailureStore, drain_results
 from .sender import ApiClient, run_sender
-from .supervisor import Health, metrics_line
+from .supervisor import Health, MemoryGuard, metrics_line
 
 log = logging.getLogger(__name__)
 
@@ -17,11 +17,14 @@ log = logging.getLogger(__name__)
 class App:
     def __init__(self, cfg: Config, *, source_factory, detector_factory, executor_factory,
                  client: ApiClient, outbox: Outbox, stop_event: threading.Event | None = None, on_frame=None,
-                 on_reading=None):
+                 on_reading=None, memory_guard: MemoryGuard | None = None):
         self.cfg = cfg
         self._client = client
         self._outbox = outbox
         self._on_reading = on_reading
+        self._memory_guard = memory_guard
+        # Motivo do reinício pedido pelo guarda de memória (None = parada normal).
+        self.restart_reason: str | None = None
         self.stop_event = threading.Event() if stop_event is None else stop_event
         self._camera_threads: list[threading.Thread] = []
         self._results_thread: threading.Thread | None = None
@@ -61,7 +64,10 @@ class App:
             self._camera_threads.append(thread)
         self._results_thread = threading.Thread(target=self._results_loop, name="resultados", daemon=True)
         self._results_thread.start()
-        for name, target in (("envio", self._sender_loop), ("supervisor", self._supervisor_loop)):
+        loops = [("envio", self._sender_loop), ("supervisor", self._supervisor_loop)]
+        if self._memory_guard is not None:
+            loops.append(("memoria", self._memory_loop))
+        for name, target in loops:
             thread = threading.Thread(target=target, name=name, daemon=True)
             thread.start()
             self._other_threads.append(thread)
@@ -143,4 +149,23 @@ class App:
                     log.warning("Câmera %s sem quadros há mais de %.0f s; heartbeat suspenso",
                                 camera.id, self.cfg.stale_after_s)
                 log.info(metrics_line(camera.id, health, self.dispatcher.pending_count(), self._outbox.counts()))
+            if self._memory_guard is not None:
+                log.info("memoria_coletor_mb=%.0f", self._memory_guard.last_process_mb)
             self.stop_event.wait(self.cfg.heartbeat_interval_s)
+
+    def _memory_loop(self) -> None:
+        """Se a memória passar do limite, encerra tudo para o gerenciador (iniciar.ps1 -Sempre / NSSM)
+        subir um processo limpo. Leituras em andamento se perdem; a fila de envio fica no SQLite."""
+        guard = self._memory_guard
+        while not self.stop_event.wait(self.cfg.memory.check_interval_s):
+            try:
+                reason = guard.check()
+            except Exception:  # noqa: BLE001
+                log.exception("Erro ao medir a memória")
+                continue
+            if reason:
+                log.error("Memória no limite (%s): reiniciando o coletor para liberar tudo. Leituras em "
+                          "andamento podem ser perdidas; a fila de envio é preservada.", reason)
+                self.restart_reason = reason
+                self.stop_event.set()
+                return

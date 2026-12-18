@@ -91,6 +91,32 @@ def test_invalid_values(tmp_path):
         load_config(write(tmp_path, BASE + "\n[pipeline]\nrotation_angles = []\n"), env=ENV)
 
 
+def test_memory_guard_defaults_and_overrides(tmp_path):
+    cfg = load_config(write(tmp_path, BASE), env=ENV)
+    assert cfg.memory.enabled is True
+    assert cfg.memory.max_process_percent == 60.0 and cfg.memory.max_system_percent == 95.0
+    text = BASE + "\n[memory]\nenabled = false\nmax_process_percent = 40\ncheck_interval_s = 5\n"
+    cfg = load_config(write(tmp_path, text), env=ENV)
+    assert cfg.memory.enabled is False and cfg.memory.max_process_percent == 40 and cfg.memory.check_interval_s == 5
+
+
+def test_memory_guard_invalid_values(tmp_path):
+    with pytest.raises(ConfigError, match="max_process_percent"):
+        load_config(write(tmp_path, BASE + "\n[memory]\nmax_process_percent = 150\n"), env=ENV)
+    with pytest.raises(ConfigError, match="check_interval_s"):
+        load_config(write(tmp_path, BASE + "\n[memory]\ncheck_interval_s = 0\n"), env=ENV)
+    with pytest.raises(ConfigError, match="desconhecidas"):
+        load_config(write(tmp_path, BASE + "\n[memory]\nlimite = 1\n"), env=ENV)
+
+
+def test_example_config_is_valid():
+    from pathlib import Path
+
+    example = Path(__file__).resolve().parents[1] / "config.example.toml"
+    cfg = load_config(example, env={}, require_secrets=False)
+    assert cfg.memory.enabled is True
+
+
 def test_missing_file(tmp_path):
     with pytest.raises(ConfigError, match="não encontrado"):
         load_config(tmp_path / "nao-existe.toml", env=ENV)

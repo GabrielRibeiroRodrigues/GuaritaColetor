@@ -15,6 +15,7 @@ class OcrJob:
     crops: list[np.ndarray]
     angles: tuple[float, ...]
     min_conf: float
+    min_height: int = 0          # amplia recortes mais baixos que isso antes do OCR (0 = não amplia)
 
 
 @dataclass
@@ -41,5 +42,5 @@ def process_job(job: OcrJob) -> OcrResult:
     start = time.perf_counter()
     candidates: list[tuple[str, float]] = []
     for crop in job.crops:
-        candidates.extend(read_candidates(_engine, crop, job.angles, job.min_conf))
+        candidates.extend(read_candidates(_engine, crop, job.angles, job.min_conf, job.min_height))
     return OcrResult(candidates, int((time.perf_counter() - start) * 1000))

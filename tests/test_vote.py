@@ -36,9 +36,14 @@ def test_can_mix_positions_from_different_candidates():
 
 
 def test_invalid_voted_plate_is_rejected():
-    assert vote_plate([("ABCD123", 0.9)]) == (None, None)
+    assert vote_plate([("ABCX123", 0.9)]) == (None, None)
 
 
 def test_ignores_wrong_length_and_handles_empty():
     assert vote_plate([("ABC123", 0.9)]) == (None, None)
     assert vote_plate([]) == (None, None)
+
+
+def test_voted_plate_is_corrected_after_mixing_characters():
+    # posição 6: "G" (0.9) vence "6" (0.5); o resultado da votação também passa pela correção
+    assert vote_plate([("QWY2A7G", 0.9), ("QWY2A76", 0.5)])[0] == "QWY2A76"

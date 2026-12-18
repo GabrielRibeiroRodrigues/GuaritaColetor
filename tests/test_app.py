@@ -222,6 +222,43 @@ def test_frames_become_a_delivered_reading_and_heartbeats_flow(tmp_path, api):
     assert app.health["cam-01"].snapshot()["frames"] == 4
 
 
+def test_memory_guard_stops_the_app_and_records_why(tmp_path, api):
+    from dataclasses import replace
+
+    from guarita.config import MemoryConfig
+
+    class TrippingGuard:
+        last_process_mb = 9999.0
+
+        def __init__(self):
+            self.calls = 0
+
+        def check(self):
+            self.calls += 1
+            return "coletor usando 9999 MB (teste)" if self.calls >= 2 else None
+
+    app, outbox = make_app(tmp_path, api)
+    app.cfg = replace(app.cfg, memory=MemoryConfig(check_interval_s=0.05))
+    app._memory_guard = guard = TrippingGuard()
+    app.dispatcher.wait_ready = lambda timeout, stop_event=None: True
+    try:
+        app.start()
+        assert app.stop_event.wait(5), "o guarda de memória deveria ter parado o app"
+    finally:
+        app.stop()
+        outbox.close()
+    assert guard.calls == 2
+    assert app.restart_reason == "coletor usando 9999 MB (teste)"
+
+
+def test_app_without_memory_guard_never_asks_for_restart(tmp_path, api):
+    app, outbox = make_app(tmp_path, api)
+    try:
+        assert app._memory_guard is None and app.restart_reason is None
+    finally:
+        outbox.close()
+
+
 def test_on_reading_hook_is_called_with_each_finalized_reading(tmp_path, api):
     calls = []
     cfg = Config(
