@@ -9,3 +9,8 @@ track_low_thresh: 0.1
 new_track_thresh: 0.25
 track_buffer: 30
 match_thresh: 0.8
+# Ajuste para placas (src/guarita/plate_tracking.py): casar caixas só pela sobreposição (sem multiplicar
+# pela confiança do detector, que em placas fica em 0.25-0.7) e com as caixas ampliadas em volta do centro.
+# Sem isto o ByteTrack descartava a maior parte das placas vistas pelo YOLO (19 quadros -> 2 no teste).
+fuse_score: false
+box_expand: 2.0

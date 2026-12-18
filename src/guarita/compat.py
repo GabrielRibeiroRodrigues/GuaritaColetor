@@ -18,6 +18,10 @@ def prepare_ultralytics() -> None:
         except Exception as exc:
             log.warning("Não foi possível preparar 'ultralytics.utils' (%s); o carregamento dos pesos pode falhar.", exc)
 
+    from .plate_tracking import patch_bytetrack
+
+    patch_bytetrack()  # só muda algo quando o YAML do rastreador pede `fuse_score: false`
+
     import torch
     from ultralytics.nn.tasks import DetectionModel
 
